@@ -14,6 +14,10 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.webkit.WebSettings;
 import android.view.View;
+import android.view.WindowInsets;
+import android.graphics.Insets;
+import android.widget.FrameLayout;
+import android.os.Build;
 import android.view.WindowManager;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -68,7 +72,23 @@ public final class MainActivity extends Activity {
                 return !"file".equalsIgnoreCase(request.getUrl().getScheme());
             }
         });
-        setContentView(web);
+        // Android 15+ enforces edge-to-edge for target 35. Put the WebView inside a
+        // window-inset-aware container instead of letting HTML sit under the status bar.
+        FrameLayout content=new FrameLayout(this);
+        content.setBackgroundColor(Color.rgb(12,12,16));
+        content.addView(web,new FrameLayout.LayoutParams(-1,-1));
+        if(Build.VERSION.SDK_INT>=30){
+            content.setOnApplyWindowInsetsListener((v,insets)->{
+                Insets sys=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+                Insets ime=insets.getInsets(WindowInsets.Type.ime());
+                v.setPadding(sys.left,sys.top,sys.right,Math.max(sys.bottom,ime.bottom));
+                return WindowInsets.CONSUMED;
+            });
+        }else{
+            content.setFitsSystemWindows(true);
+        }
+        setContentView(content);
+        content.requestApplyInsets();
         web.loadUrl("file:///android_asset/index.html");
         ui.postDelayed(ticker,1000);
     }
@@ -108,14 +128,25 @@ public final class MainActivity extends Activity {
         try {int q=Integer.parseInt(secure.get("quality")); return q==5||q==6||q==7||q==27?q:27;}
         catch(Exception ignored){return 27;}
     }
+    private String streamToken(){String t=secure.get("streamToken");return t.isEmpty()?secure.get("token"):t;}
+    private String streamAppId(){String t=secure.get("streamAppId");return t.isEmpty()?secure.get("appId"):t;}
+    private String streamSecret(){String t=secure.get("streamAppSecret");return t.isEmpty()?secure.get("appSecret"):t;}
     private JSONObject session() throws Exception {
         JSONObject j=new JSONObject();
-        j.put("loggedIn",!secure.get("token").isEmpty());
+        boolean stream=!streamToken().isEmpty();
+        boolean hasLibrary=!secure.get("libraryToken").isEmpty();
+        j.put("loggedIn",stream||hasLibrary);
+        j.put("streamConnected",stream);
+        j.put("libraryConnected",hasLibrary);
+        j.put("separateLibrary",hasLibrary);
         j.put("quality",quality());
-        j.put("appId",secure.get("appId"));
-        j.put("hasSecret",!secure.get("appSecret").isEmpty());
+        j.put("appId",streamAppId());
+        j.put("libraryAppId",secure.get("libraryAppId"));
+        j.put("hasSecret",!streamSecret().isEmpty());
         try { j.put("profile",new JSONObject(secure.get("profile"))); }
         catch(Exception ignored) {j.put("profile",new JSONObject());}
+        try{j.put("libraryProfile",new JSONObject(secure.get("libraryProfile")));}
+        catch(Exception ignored){j.put("libraryProfile",new JSONObject());}
         return j;
     }
     private JSONObject profile(JSONObject response,JSONObject input) throws Exception {
@@ -148,39 +179,48 @@ public final class MainActivity extends Activity {
                     JSONObject data;
                     switch(action) {
                         case "session": data=session();break;
-                        case "loginToken": {
-                            String appId=p.optString("appId").trim(),token=p.optString("token").trim();
-                            JSONObject raw=api.verifyToken(appId,token);
-                            JSONObject prof=profile(raw,p);
-                            secure.put("appId",appId);
-                            secure.put("appSecret",p.optString("appSecret").trim());
-                            secure.put("token",token);secure.put("profile",prof.toString());
-                            data=session(); break;
-                        }
-                        case "loginPassword": {
-                            String appId=p.optString("appId").trim();
+                        case "loginToken": case "loginPassword": {
+                            boolean secondary=p.optBoolean("libraryOnly",false);
+                            String appId=p.optString("appId","").trim();
+                            if(appId.isEmpty()&&secondary)appId=streamAppId();
                             JSONObject raw;
-                            try {raw=api.passwordLogin(appId,p.optString("email").trim(),p.optString("password"));}
-                            catch(Exception e) {throw new Exception("Password sign-in rejected. Qobuz may require browser CAPTCHA/OAuth. Use a Qobuz session token instead. Details: "+e.getMessage());}
-                            String token=raw.optString("user_auth_token",raw.optString("token",""));
-                            if(token.isEmpty())throw new Exception("Qobuz did not return a session token; use Token Login.");
+                            String token;
+                            if(action.equals("loginToken")){
+                                token=p.optString("token","").trim();
+                                raw=api.verifyToken(appId,token);
+                            }else{
+                                raw=api.passwordLogin(appId,p.optString("email").trim(),p.optString("password"));
+                                token=raw.optString("user_auth_token",raw.optString("token",""));
+                                if(token.isEmpty())throw new Exception("Qobuz did not issue an auth token. Use session-token login or the official sign-in.");
+                            }
                             JSONObject prof=profile(raw,p);
-                            secure.put("appId",appId);
-                            secure.put("appSecret",p.optString("appSecret").trim());
-                            secure.put("token",token);secure.put("profile",prof.toString());
-                            // Password is never stored.
+                            if(secondary){
+                                secure.put("libraryAppId",appId);
+                                secure.put("libraryToken",token);
+                                secure.put("libraryProfile",prof.toString());
+                            }else{
+                                secure.put("streamAppId",appId);
+                                secure.put("streamAppSecret",p.optString("appSecret","").trim());
+                                secure.put("streamToken",token);
+                                secure.put("profile",prof.toString());
+                            }
+                            // Password is never stored; source and library tokens are distinct.
+                            data=session();break;
+                        }
+                        case "logoutLibrary": {
+                            secure.put("libraryAppId","");secure.put("libraryToken","");secure.put("libraryProfile","");
                             data=session();break;
                         }
                         case "logout": {
-                            secure.clear(); ui.post(()->{cleanupPlayer();queue.clear();queueIndex=-1;current=new JSONObject();fileInfo=new JSONObject();emit("player",playerState());});
-                            data=session(); break;
+                            secure.clear();ui.post(()->{cleanupPlayer();queue.clear();queueIndex=-1;current=new JSONObject();fileInfo=new JSONObject();emit("player",playerState());});
+                            data=session();break;
                         }
                         case "saveSettings": {
                             int q=p.optInt("quality",27);
                             if(q!=5&&q!=6&&q!=7&&q!=27)throw new Exception("Invalid quality");
                             secure.put("quality",Integer.toString(q));
                             // Credentials can be updated independently; no token shown to JS.
-                            if(p.has("appSecret"))secure.put("appSecret",p.optString("appSecret").trim());
+                            if(p.has("appSecret"))secure.put("streamAppSecret",p.optString("appSecret").trim());
                             data=session();break;
                         }
                         case "discover": data=api.get("discover/newReleases",param("limit",24));break;
@@ -189,22 +229,23 @@ public final class MainActivity extends Activity {
                             if(q.isEmpty())throw new Exception("Enter a search term");
                             String type=p.optString("type","tracks");
                             String endpoint=type.equals("albums")?"album/search":type.equals("artists")?"artist/search":"track/search";
-                            data=api.get(endpoint,new JSONObject().put("query",q).put("limit",35));break;
+                            data=api.catalog(endpoint,new JSONObject().put("query",q).put("limit",35));break;
                         }
-                        case "album": data=api.get("album/get",new JSONObject().put("album_id",p.getString("id")).put("limit",100));break;
+                        case "album":data=api.catalog("album/get",new JSONObject().put("album_id",p.getString("id")).put("limit",100));break;
+                        case "artist":data=api.catalog("artist/get",new JSONObject().put("artist_id",p.getString("id")).put("extra","albums").put("limit",100));break;
                         case "favorites": {
                             String type=p.optString("type","albums");
                             if(!type.equals("albums")&&!type.equals("tracks")&&!type.equals("artists"))type="albums";
-                            data=api.get("favorite/getUserFavorites",new JSONObject().put("type",type).put("limit",60));break;
+                            data=api.library("favorite/getUserFavorites",new JSONObject().put("type",type).put("limit",100));break;
                         }
                         case "favoriteAdd": {
                             String type=p.optString("type","tracks");
                             String field=type.equals("albums")?"album_ids":type.equals("artists")?"artist_ids":"track_ids";
                             JSONObject body=new JSONObject().put("track_ids","").put("album_ids","").put("artist_ids","");
-                            body.put(field,p.getString("id"));data=api.post("favorite/create",body);break;
+                            body.put(field,p.getString("id"));data=api.libraryPost("favorite/create",body);break;
                         }
-                        case "playlists":data=api.get("playlist/getUserPlaylists",new JSONObject().put("limit",50));break;
-                        case "playlist":data=api.get("playlist/get",new JSONObject().put("playlist_id",p.getString("id")).put("extra","tracks").put("limit",100));break;
+                        case "playlists":data=api.library("playlist/getUserPlaylists",new JSONObject().put("limit",100));break;
+                        case "playlist":data=api.library("playlist/get",new JSONObject().put("playlist_id",p.getString("id")).put("extra","tracks").put("limit",100));break;
                         case "play":{
                             final JSONArray list=p.getJSONArray("tracks");final int index=p.optInt("index",0);
                             if(list.length()==0||list.length()>400||index<0||index>=list.length())throw new Exception("Invalid playlist queue");
