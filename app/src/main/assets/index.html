@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
+<meta name="theme-color" content="#0c0c10"><title>AUREL Hi-Res</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<div class="app">
+ <aside class="sidebar">
+  <div class="logo"><span class="mark">a<span>.</span></span><div>AUREL <small>HI-RES MUSIC</small></div></div>
+  <div class="side-group">DISCOVER</div>
+  <button class="nav active" data-nav="home"><b>⌂</b> Discover</button>
+  <button class="nav" data-nav="search"><b>⌕</b> Search</button>
+  <div class="side-group">YOUR COLLECTION</div>
+  <button class="nav" data-nav="library"><b>▦</b> Library</button>
+  <button class="nav" data-nav="playlists"><b>☷</b> Playlists</button>
+  <div class="side-foot"><button class="nav" data-nav="settings"><b>⚙</b> Audio &amp; account</button><span class="side-note">UNOFFICIAL QOBUZ CLIENT • ALPHA</span></div>
+ </aside>
+ <main class="main">
+  <header class="topbar"><span class="mobile-logo">a<span>.</span> <small>AUREL</small></span><span class="top-eyebrow">THE SOUND COMES FIRST</span>
+    <button class="avatar" data-nav="settings" aria-label="Account"><span>◉</span><span id="headerName">Account</span></button>
+  </header>
+  <section id="screen" class="screen"><div class="loading"><div class="pulse"></div>Loading player…</div></section>
+ </main>
+ <nav class="bottom-nav">
+  <button class="active" data-nav="home"><span>⌂</span>Home</button>
+  <button data-nav="search"><span>⌕</span>Search</button>
+  <button data-nav="library"><span>▦</span>Library</button>
+  <button data-nav="playlists"><span>☷</span>Playlists</button>
+ </nav>
+ <div id="mini" class="mini hidden" role="button" aria-label="Open player"></div>
+ <div id="overlay" class="overlay hidden"></div>
+ <div id="toast" class="toast hidden" role="status"></div>
+</div>
+<script src="app.js"></script></body></html>
